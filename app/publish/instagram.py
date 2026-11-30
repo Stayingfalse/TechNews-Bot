@@ -174,6 +174,27 @@ def _wait(container: str, token: str, tries: int = 24) -> None:
 FETCH_FAILED = (2207003, 2207052)  # Instagram timed out or failed fetching our media; usually fine on a retry
 
 
+class ContainerError(RuntimeError):
+    """Instagram refused to make a container; `error` is its error object, when it sent one."""
+
+    def __init__(self, msg: str, error: dict | None = None):
+        super().__init__(msg)
+        self.error = error or {}
+
+
+BAD_TAG = 2207018  # "Cannot load user with a private profile or invalid username"
+
+
+def refused_users(e: Exception) -> set[str]:
+    """The usernames Instagram names as untaggable (private or not found), lowercased."""
+    err = getattr(e, "error", {}) or {}
+    msg = err.get("error_user_msg") or ""
+    if err.get("error_subcode") != BAD_TAG or ":" not in msg:
+        return set()
+    names = msg.rsplit(":", 1)[1].replace(",", " ").split()
+    return {n.strip(" .@").lower() for n in names if n.strip(" .@")}
+
+
 def _create(params: dict, tries: int = 3) -> str:
     tok = store.get_tokens("instagram")
     if not tok:
@@ -182,9 +203,10 @@ def _create(params: dict, tries: int = 3) -> str:
         r = httpx.post(f"{graph()}/{tok['user_id']}/media", data={**params, "access_token": tok["access_token"]}, timeout=90)
         if r.status_code < 400:
             return r.json()["id"]
-        sub = (r.json().get("error", {}) if r.headers.get("content-type", "").startswith("application/json") else {}).get("error_subcode")
+        err = r.json().get("error", {}) if r.headers.get("content-type", "").startswith("application/json") else {}
+        sub = err.get("error_subcode")
         if sub not in FETCH_FAILED or attempt == tries:
-            raise RuntimeError(f"Instagram container error: {r.text[:400]}")
+            raise ContainerError(f"Instagram container error: {r.text[:400]}", err)
         log.warning("Instagram couldn't fetch %s (attempt %d): %s", params.get("image_url") or params.get("video_url"), attempt, r.text[:200])
         time.sleep(10 * attempt)
 
@@ -224,17 +246,29 @@ def publish_carousel(image_urls: list[str], caption: str) -> dict:
 
 def publish_tagged(slides: list[tuple[str, list[dict]]], caption: str) -> dict:
     """A single image (one slide) or a carousel (2-10), each image carrying user tags:
-    [{"username": ..., "x": 0-1, "y": 0-1}], at most 20 an image. An image whose tags Instagram
-    refuses goes up without them (`untagged` lists those slides), so the post still goes out."""
-    untagged = []
+    [{"username": ..., "x": 0-1, "y": 0-1}], at most 20 an image. A tag Instagram refuses (a
+    private or unknown account) is dropped and the image tried again with the others; if the tags
+    are refused for any other reason the image goes up without them. `untagged_users` lists
+    everyone left untagged, `untagged` the images that went up with no tags at all."""
+    untagged, dropped = [], []
 
     def make(url, tags, extra):
-        if tags:
+        tags = list(tags[:20])
+        while tags:
             try:
-                return _create({"image_url": url, **extra, "user_tags": json.dumps(tags[:20])})
+                return _create({"image_url": url, **extra, "user_tags": json.dumps(tags)})
             except RuntimeError as e:
+                bad = refused_users(e)
+                keep = [t for t in tags if t["username"].lower() not in bad]
+                if bad and len(keep) < len(tags):
+                    log.warning("Instagram can't tag %s on %s; trying without", ", ".join(sorted(bad)), url)
+                    dropped.extend(t["username"] for t in tags if t["username"].lower() in bad)
+                    tags = keep
+                    continue
                 log.warning("Instagram refused the tags on %s: %s", url, e)
+                dropped.extend(t["username"] for t in tags)
                 untagged.append(url)
+                break
         return _create({"image_url": url, **extra})
 
     if len(slides) == 1:
@@ -249,7 +283,7 @@ def publish_tagged(slides: list[tuple[str, list[dict]]], caption: str) -> dict:
         for c in children:
             _wait(c, tok["access_token"])
         out = _publish_container(_create({"media_type": "CAROUSEL", "children": ",".join(children), "caption": caption}))
-    return {**out, "untagged": [u for u, _ in slides if u in untagged]}
+    return {**out, "untagged": [u for u, _ in slides if u in untagged], "untagged_users": dropped}
 
 
 def _get(path: str, fields: str) -> dict:
