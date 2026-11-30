@@ -4,8 +4,8 @@ each tagged where they stand so they're told and can find themselves (docs/COLON
 
 One image for up to 9 settlers, a carousel (title card + up to 9 grids of 9) for more, the newest
 first. Instagram allows 20 tags an image and 10 images a post, so a roll call holds 81; the rest
-come round next time. A slide whose tags are refused posts untagged, and its people are named in
-a comment instead. Blocked and opted-out people are never shown or tagged."""
+come round next time. Anyone Instagram won't let us tag (a private or unknown account) is left off
+the tags and named in a comment instead. Blocked and opted-out people are never shown or tagged."""
 from __future__ import annotations
 
 import logging
@@ -105,7 +105,7 @@ def run(dry_run: bool = False, day: date | None = None, force: bool = False) -> 
         raise RuntimeError(why)
     with channels.use(channels.COLONY):
         res = instagram.publish_tagged(list(zip(urls, tags)), caption(shown, len(s["settlers"])))
-        missed = [t["username"] for u, ts in zip(urls, tags) if u in res.get("untagged", []) for t in ts]
+        missed = res.get("untagged_users", [])
         if missed:  # name them instead, so they still hear about it
             try:
                 instagram.comment(res["media_id"], "Couldn't tag everyone, so: " + " ".join("@" + m for m in missed)[:2000])
