@@ -125,6 +125,8 @@ class Settings:
         # Roll call (app/colony/rollcall.py): everyone's settler in a grid, tagged, every N days (0 = off)
         self.colony_rollcall_days = int(os.environ.get("COLONY_ROLLCALL_DAYS", "3"))
         self.colony_rollcall_time = os.environ.get("COLONY_ROLLCALL_TIME", "12:40")
+        # ...and only when at least this many settlers have arrived since the last one
+        self.colony_rollcall_min_new = int(os.environ.get("COLONY_ROLLCALL_MIN_NEW", "1"))
         self.colony_voice = _bool("COLONY_VOICE", True)
         self.colony_voice_budget = int(os.environ.get("COLONY_VOICE_BUDGET", "15000"))
         self.colony_voice_model = os.environ.get("COLONY_VOICE_MODEL", "eleven_multilingual_v2")

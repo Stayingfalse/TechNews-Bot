@@ -86,3 +86,33 @@ def test_tagged_publishing_falls_back_to_no_tags_for_a_refused_slide(monkeypatch
                                     ("http://x/bad.jpg", [{"username": "b", "x": .5, "y": .5}])], "cap")
     assert out["untagged"] == ["http://x/bad.jpg"]
     assert "user_tags" in made[0] and "user_tags" not in made[1] and made[-1]["media_type"] == "CAROUSEL"
+
+
+def test_it_only_posts_when_new_settlers_have_arrived(monkeypatch, discord):
+    s = colony()
+    monkeypatch.setattr(settings, "publish_enabled", True)
+    monkeypatch.setattr(instagram, "configured", lambda: True)
+    store.set_tokens("instagram", {"access_token": "t", "user_id": "9", "expires_at": 9e12}, channel=channels.COLONY)
+    posts = []
+    monkeypatch.setattr(instagram, "publish_tagged", lambda slides, cap: posts.append(cap) or {"media_id": "m", "url": "u"})
+    assert rollcall.run()["posted"] and len(posts) == 1
+    res = rollcall.run()
+    assert not res["posted"] and res["new"] == 0 and len(posts) == 1  # nobody new: nothing posted
+    assert rollcall.run(force=True)["posted"] and len(posts) == 2
+    s["settlers"]["instagram:late"] = {"handle": "latecomer", "joined": "2026-11-30", "rank": "newcomer"}
+    state.save(s)
+    assert rollcall.new_since_last(s) == ["instagram:late"]
+    assert rollcall.run()["posted"] and len(posts) == 3
+
+
+def test_an_older_roll_call_counts_who_joined_after_it():
+    s = colony()
+    jobs._set_channel(last_rollcall="2026-11-17")
+    assert {s["settlers"][k]["joined"] for k in rollcall.new_since_last(s)} == {"2026-11-18"}
+
+
+def test_a_due_roll_call_with_nobody_new_waits_for_someone(monkeypatch):
+    jobs._set_channel(started=True, start_date="2026-11-03", last_rollcall="2026-11-06", last_rollcall_keys=[])
+    monkeypatch.setattr(rollcall, "run", lambda **kw: {"posted": False})
+    rollcall.tick(datetime(2026, 11, 9, 13, 0, tzinfo=settings.tz))
+    assert jobs.channel_state()["last_rollcall"] == "2026-11-06"  # still due, so it posts once someone arrives

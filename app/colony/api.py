@@ -184,14 +184,15 @@ def colony_block(user: str = "", part: str = "", date_: str = Query(default="", 
 
 
 @router.post("/rollcall")
-def colony_rollcall(dry_run: bool = True):
+def colony_rollcall(dry_run: bool = True, force: bool = False):
     """The roll call: everyone's settler in a grid, each tagged where they stand. dry_run (the
     default) only sends it to Discord; dry_run=false posts it now. It also posts by itself every
-    COLONY_ROLLCALL_DAYS at COLONY_ROLLCALL_TIME."""
+    COLONY_ROLLCALL_DAYS at COLONY_ROLLCALL_TIME, but only once COLONY_ROLLCALL_MIN_NEW settlers
+    have arrived since the last one; force=true posts it anyway."""
     from . import rollcall
 
     try:
-        return rollcall.run(dry_run=dry_run)
+        return rollcall.run(dry_run=dry_run, force=force)
     except RuntimeError as e:
         raise HTTPException(409, str(e))
 
